@@ -40,12 +40,60 @@ export interface RecordData {
 }
 type QueryCondition = Record<string, string | number | boolean>
 
+const syncedTables = new Set<string>()
+const TABLE_CONSTRAINT_KEYWORDS = ['PRIMARY', 'UNIQUE', 'FOREIGN', 'CHECK', 'CONSTRAINT']
+
+const splitSchemaColumns = (schema: string): string[] => {
+  const parts: string[] = []
+  let depth = 0
+  let current = ''
+  for (const char of schema) {
+    if (char === '(') depth++
+    if (char === ')') depth--
+    if (char === ',' && depth === 0) {
+      parts.push(current)
+      current = ''
+      continue
+    }
+    current += char
+  }
+  parts.push(current)
+  return parts.map((part) => part.trim()).filter(Boolean)
+}
+
+const toAddColumnDefinition = (definition: string): string => {
+  let result = definition
+    .replace(/PRIMARY\s+KEY(\s+AUTOINCREMENT)?/i, '')
+    .replace(/\bUNIQUE\b/i, '')
+  if (/NOT\s+NULL/i.test(result) && !/\bDEFAULT\b/i.test(result)) {
+    result = result.replace(/NOT\s+NULL/i, '')
+  }
+  return result.replace(/\s+/g, ' ').trim()
+}
+
+const syncMissingColumns = (tableName: string, schema: string) => {
+  if (syncedTables.has(tableName)) return
+  const existing = new Set(
+    (db.prepare(`PRAGMA table_info(${tableName})`).all() as { name: string }[]).map(
+      ({ name }) => name
+    )
+  )
+  for (const definition of splitSchemaColumns(schema)) {
+    const columnName = definition.split(/\s+/)[0].replace(/["`[\]]/g, '')
+    if (TABLE_CONSTRAINT_KEYWORDS.includes(columnName.toUpperCase())) continue
+    if (existing.has(columnName)) continue
+    db.prepare(`ALTER TABLE ${tableName} ADD COLUMN ${toAddColumnDefinition(definition)}`).run()
+  }
+  syncedTables.add(tableName)
+}
+
 class Model {
   private tableName: string
 
   constructor(tableName: string, schema: string) {
     this.tableName = tableName
     db.prepare(`CREATE TABLE IF NOT EXISTS ${this.tableName} (${schema})`).run()
+    syncMissingColumns(this.tableName, schema)
   }
 
   count(): number {

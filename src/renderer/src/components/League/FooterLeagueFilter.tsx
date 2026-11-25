@@ -7,18 +7,14 @@ import InformationCircle from '@renderer/icons/information-circle'
 
 const FooterLeagueFilter = () => {
   const context = useContext(LeagueFilterContext)
-  const { t } = useTranslation('main')
-  const { t: tc } = useTranslation('common')
+  const { t } = useTranslation(['main', 'common'])
   if (!context) return null
 
   const { filterType } = context.filterType
-  const { blockMajorLeague, allowMajorLeague } = context.actionCheckBoxMajorLeague
+  const { betTypeConfig } = context.betType
+  const isAllowBetTypeEmpty = !Object.values(betTypeConfig.Allow).some(Boolean)
 
   const { setEnableEditLeagueFilter } = context.editLeagueFilter
-  const { listAllowLeagueTable, listBlockLeagueTable } = context.tableData as {
-    listAllowLeagueTable: { id: string | number; league: string }[]
-    listBlockLeagueTable: { id: string | number; league: string }[]
-  }
 
   const [showAlertMsg, setShowAlertMsg] = useState(false)
 
@@ -29,19 +25,23 @@ const FooterLeagueFilter = () => {
 
   return (
     <div className="px-4 pt-1 text-sm">
-      <p className="mb-2  whitespace-nowrap">{t('league_filter_instruction_1')}</p>
-      <p className="mb-2  whitespace-nowrap">{t('league_filter_instruction_2')}</p>
-      <p className=" whitespace-nowrap">{t('league_filter_instruction_3')}</p>
-      <div className="text-end px-2 pt-6 pb-4 flex justify-between whitespace-nowrap">
-        {filterType == 'Allow' && listAllowLeagueTable.length < 1 && allowMajorLeague == 0 ? (
-          <div className="text-red-color font-bold ">{t('all_leagues_blocked')}</div>
+      <p className="mb-1 text-[#94979C]  whitespace-nowrap">
+        {t('main:league_filter_instruction_1')}
+      </p>
+      <p className="mb-1 text-[#94979C]  whitespace-nowrap">
+        {t('main:league_filter_instruction_2')}
+      </p>
+      <p className="text-[#94979C]  whitespace-nowrap">{t('main:league_filter_instruction_3')}</p>
+      <div className="text-end pb-4 flex justify-between  whitespace-nowrap">
+        {filterType == 'Allow' && isAllowBetTypeEmpty ? (
+          <div className="text-red-color font-semibold ">{t('main:all_leagues_blocked')}</div>
         ) : (
           <div></div>
         )}
 
         <NotificationSave
-          title={tc('message')}
-          messageError={t('league_filter_saved')}
+          title={t('common:message')}
+          messageError={t('main:league_filter_saved')}
           showAlertDialog={showAlertMsg}
           setShowAlertDialog={setShowAlertMsg}
           handleOK={handleOK}

@@ -14,10 +14,11 @@ import { EventViva88Type } from '@db/schema/eventViva88'
 import { LeagueViva88Type } from '@db/schema/leagueViva88'
 import { SettingSchemaType } from '@db/schema/setting'
 
-import { CONVERT_HDP, GAME_TYPES } from '@shared/common/constants'
+import { CONVERT_HDP, GAME_TYPES, MARKET_TYPES } from '@shared/common/constants'
 import { SPREAD, TOTAL } from '@shared/common/constants'
-import { DataCrawlType, NameLeagueType, NameTeamType } from '@shared/common/types'
+import { DataCrawlType, NameLeagueType } from '@shared/common/types'
 
+import { filterRecordsByMarket } from '@/worker/lib/filterRecordsByMarket'
 import { findStandardTeam } from '@/worker/lib/findStandardTeam'
 import { toPositiveNumber } from '@/worker/lib/toPositiveNumber'
 import { PLATFORM } from '@/worker/platform/platform.config'
@@ -59,6 +60,11 @@ const REQUIRED_TICKET_FIELDS = [
   'home_over',
   'away_under'
 ]
+
+const BOOKING_LEAGUE_REGEX = /\s*-\s*BOOKINGS?\s*$/i
+const BOOKING_TEAM_REGEX = /\s*\(?\s*Total Bookings?\s*\)?\s*$/i
+
+const FIRST_BOOKING_TEAM_REGEX = /\s*1st\s+Bookings?\s*$/i
 
 const port = parentPort
 if (!port) throw new Error('IllegalState')
@@ -205,6 +211,13 @@ function processMatchRows(
     const leagueName = league.nameLeague.toUpperCase()
     if (leagueName.includes('SABA') || leagueName.includes('SOCCER')) continue
 
+    const excludedLeagueSuffixes = [
+      'OFFSIDE',
+      'TOTAL CORNER & TOTAL GOAL',
+      'WHICH TEAM WILL ADVANCE TO NEXT ROUND'
+    ]
+    if (excludedLeagueSuffixes.some((suffix) => leagueName.trim().endsWith(suffix))) continue
+
     if (!existingEvent) {
       createEvent(matchInfo, league, gameType)
     } else {
@@ -214,24 +227,40 @@ function processMatchRows(
 }
 
 function createEvent(matchInfo: RowInfo, league: LeagueViva88Type, gameType: GameType) {
+  const isBooking = BOOKING_LEAGUE_REGEX.test(league.nameLeague)
+  if (
+    isBooking &&
+    (FIRST_BOOKING_TEAM_REGEX.test(matchInfo.hteamnameen) ||
+      FIRST_BOOKING_TEAM_REGEX.test(matchInfo.ateamnameen))
+  )
+    return
+
+  const baseLeagueName = isBooking
+    ? league.nameLeague.replace(BOOKING_LEAGUE_REGEX, '').trim()
+    : league.nameLeague
+  const removeTeamSuffix = (name: string): string =>
+    isBooking ? name.replace(BOOKING_TEAM_REGEX, '').trim() : name.trim()
+  const baseHomeName = removeTeamSuffix(matchInfo.hteamnameen)
+  const baseAwayName = removeTeamSuffix(matchInfo.ateamnameen)
+
   const standardHomeName = findStandardTeam({
-    nameTeam: matchInfo.hteamnameen.trim(),
-    nameLeague: league.nameLeague,
+    nameTeam: baseHomeName,
+    nameLeague: baseLeagueName,
     platform: PLATFORM.VIVA88BET
-  }) as NameTeamType
+  })
 
   const standardAwayName = findStandardTeam({
-    nameTeam: matchInfo.ateamnameen.trim(),
-    nameLeague: league.nameLeague,
+    nameTeam: baseAwayName,
+    nameLeague: baseLeagueName,
     platform: PLATFORM.VIVA88BET
-  }) as NameTeamType
+  })
 
   EventViva88.create({
     idEvent: matchInfo.matchid,
     nameHome: matchInfo.hteamnameen.trim(),
     nameAway: matchInfo.ateamnameen.trim(),
-    home: standardHomeName?.team || matchInfo.hteamnameen.trim(),
-    away: standardAwayName?.team || matchInfo.ateamnameen.trim(),
+    home: standardHomeName?.team || baseHomeName,
+    away: standardAwayName?.team || baseAwayName,
     idLeague: matchInfo.leagueid,
     liveawayscore: gameType == GAME_TYPES.RUNNING ? (matchInfo.liveawayscore ?? 0) : null,
     livehomescore: gameType == GAME_TYPES.RUNNING ? (matchInfo.livehomescore ?? 0) : null,
@@ -239,7 +268,7 @@ function createEvent(matchInfo: RowInfo, league: LeagueViva88Type, gameType: Gam
     awayred: matchInfo.awayred ?? null,
     homered: matchInfo.homered ?? null,
     nameLeague: league.nameLeague,
-    league: standardHomeName?.league || league.nameLeague,
+    league: standardHomeName?.league || baseLeagueName,
     liveperiod: matchInfo.liveperiod ?? 1,
     isht: matchInfo.isht ? 'HT' : ''
   })
@@ -366,6 +395,9 @@ function buildNewTicket(
   const hdpPoint = computeHdpPoint(matchInfo)
 
   return {
+    market: BOOKING_LEAGUE_REGEX.test(findLeague?.nameLeague ?? '')
+      ? MARKET_TYPES.BOOKING
+      : MARKET_TYPES.MAIN,
     gameType,
     platform: PLATFORM.VIVA88BET,
     idLeague: leagueid ?? matchInfo.leagueid ?? '',
@@ -451,7 +483,12 @@ function getElapsedTime(kickoffTimestamp, liveperiod, gameType) {
 }
 
 function insertRecords(records: any, Viva88Bet: Model) {
-  Viva88Bet.insertMany(records)
+  Viva88Bet.insertMany(
+    filterRecordsByMarket(records).map((record: any) => ({
+      ...record,
+      market: record.market ?? MARKET_TYPES.MAIN
+    }))
+  )
   records.length = 0
 }
 

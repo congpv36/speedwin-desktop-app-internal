@@ -8,7 +8,7 @@ import dataCrawlByPlatformSchema from '@db/schema/dataCrawlByPlatform'
 import { SettingSchemaType } from '@db/schema/setting'
 import { HttpsProxyAgent } from 'https-proxy-agent'
 
-import { CONVERT_HDP, GAME_TYPES } from '@shared/common/constants'
+import { CONVERT_HDP, GAME_TYPES, MARKET_TYPES } from '@shared/common/constants'
 import { AccountType, NameTeamType } from '@shared/common/types'
 import {
   OPTIONS_PROXY,
@@ -21,6 +21,13 @@ import {
 import { accountLogToFile } from '@/worker/lib/accountLogToFile'
 import { isAccountActive } from '@/worker/lib/checkAccount'
 import { exitAccountWithLog, updateAccountAndNotify } from '@/worker/lib/exitAccountWithLog'
+import {
+  filterRecordsByMarket,
+  getLeagueFilterBlockMessage,
+  isCrawlCycleCancelled,
+  startCrawlCycle,
+  watchLeagueFilterChange
+} from '@/worker/lib/filterRecordsByMarket'
 import { findActiveAccount } from '@/worker/lib/findActiveAccount'
 import { findStandardTeam } from '@/worker/lib/findStandardTeam'
 import { isProxyConfigValid } from '@/worker/lib/isProxyConfigValid'
@@ -79,10 +86,17 @@ const ODD_CONFIGS = [
   }
 ] as const
 
+const TABLE_NAME = 'IIIin1Bet'
+
 let gameType: string | null = null
 
 const port = parentPort
 if (!port) throw new Error('IllegalState')
+
+watchLeagueFilterChange(() => {
+  clearTable(TABLE_NAME)
+  port.postMessage({ type: 'CrawlDone', platformName: PLATFORM['3IN1BET'] })
+})
 
 port.on('message', async (action: string) => {
   if (action === 'Start') {
@@ -127,8 +141,9 @@ const handleCrawlData = async () => {
     }
 
     for (const account of listAccount) {
+      startCrawlCycle()
       await fnCrawlData(account)
-      await setTimeout(5000)
+      if (!isCrawlCycleCancelled()) await setTimeout(5000)
     }
   }
 }
@@ -273,7 +288,26 @@ const fnCrawlData = async (account: AccountType) => {
       'Program'
     )
 
-    if (!isAccountActive(account.id)) return
+    if (!isAccountActive(account.id) || isCrawlCycleCancelled()) return
+
+    const leagueFilterBlockMessage = getLeagueFilterBlockMessage([
+      MARKET_TYPES.MAIN,
+      MARKET_TYPES.BOOKING,
+      MARKET_TYPES.SPECIFIC_15_MINS
+    ])
+    if (leagueFilterBlockMessage) {
+      await accountLogToFile(
+        account.platformName,
+        account.loginID,
+        leagueFilterBlockMessage,
+        'Program'
+      )
+      updateAccountAndNotify(port, account.id, { textLog: leagueFilterBlockMessage })
+      clearTable(TABLE_NAME)
+      port.postMessage({ type: 'CrawlDone', platformName: PLATFORM['3IN1BET'] })
+      return
+    }
+
     broadcastAccountLog(`Get Soccer ${gameType}...`)
 
     const res = await fetch(buildPlatformUrl_3In1Bet(account, 'DATA_ODDS'), {
@@ -364,6 +398,8 @@ const handleData = async ({ dataOdds, account }) => {
   broadcastAccountLog(`Data received. Processing in progress.`)
 
   for (const dataOdd of dataOdds) {
+    if (!isAccountActive(account.id) || isCrawlCycleCancelled()) return
+
     eventsLength += dataOdds.length
 
     if (dataOdd[4] !== 'Soccer') continue
@@ -380,18 +416,34 @@ const handleData = async ({ dataOdds, account }) => {
     const date = dataOdd[56]
     const time = dataOdd[53]
 
-    if (dataOdd[37]?.includes('-')) continue
+    const upperNameLeague = nameLeague.toUpperCase()
+    const market = upperNameLeague.includes('BOOKINGS')
+      ? MARKET_TYPES.BOOKING
+      : upperNameLeague.includes('SPECIFIC 15 MINS')
+        ? MARKET_TYPES.SPECIFIC_15_MINS
+        : MARKET_TYPES.MAIN
+
+    if (market === MARKET_TYPES.MAIN && /\s-|-\s/.test(nameLeague)) continue
+
     if ([nameLeague, nameHome, nameAway].some((name) => name.includes('Unknown'))) continue
 
+    const baseLeagueName = nameLeague.replace(/\s*-\s*(BOOKINGS|SPECIFIC 15 MINS)\s*$/i, '').trim()
+    const removeTeamSuffix = (name: string): string =>
+      market === MARKET_TYPES.BOOKING
+        ? name.replace(/\s*\(\s*Total Bookings\s*\)\s*$/i, '').trim()
+        : name.replace(/\s*\(\s*\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}\s*\)\s*$/, '').trim()
+    const baseHomeName = removeTeamSuffix(nameHome)
+    const baseAwayName = removeTeamSuffix(nameAway)
+
     const standardHomeName = findStandardTeam({
-      nameTeam: nameHome,
-      nameLeague: nameLeague,
+      nameTeam: baseHomeName,
+      nameLeague: baseLeagueName,
       platform: PLATFORM['3IN1BET']
     }) as NameTeamType
 
     const standardAwayName = findStandardTeam({
-      nameTeam: nameAway,
-      nameLeague: nameLeague,
+      nameTeam: baseAwayName,
+      nameLeague: baseLeagueName,
       platform: PLATFORM['3IN1BET']
     }) as NameTeamType
 
@@ -423,6 +475,7 @@ const handleData = async ({ dataOdds, account }) => {
 
     // Map ra dữ liệu insert
     const records = validConfigs.map((cfg) => ({
+      market,
       gameType,
       platform: PLATFORM['3IN1BET'],
       idLeague,
@@ -432,9 +485,9 @@ const handleData = async ({ dataOdds, account }) => {
       isHomeStrong: indexCheck,
       nameHome,
       nameAway,
-      league: standardHomeName?.league || nameLeague,
-      home: standardHomeName?.team || nameHome,
-      away: standardAwayName?.team || nameAway,
+      league: standardHomeName?.league || baseLeagueName,
+      home: standardHomeName?.team || baseHomeName,
+      away: standardAwayName?.team || baseAwayName,
       redCard: GAME_TYPES.RUNNING == gameType ? '0-0' : null,
       date,
       time,
@@ -450,7 +503,11 @@ const handleData = async ({ dataOdds, account }) => {
     }))
 
     if (records.length !== 0) {
-      IIIin1Bet.insertMany(records)
+      IIIin1Bet.insertMany(
+        filterRecordsByMarket(records, (textLog) =>
+          updateAccountAndNotify(port, account.id, { textLog })
+        )
+      )
     }
   }
 

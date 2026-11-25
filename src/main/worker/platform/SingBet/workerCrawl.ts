@@ -7,13 +7,20 @@ import { Account, clearTable, createModel, RecordData, Setting } from '@db/model
 import dataCrawlByPlatformSchema from '@db/schema/dataCrawlByPlatform'
 import { SettingSchemaType } from '@db/schema/setting'
 
-import { GAME_TYPES } from '@shared/common/constants'
+import { GAME_TYPES, MARKET_TYPES } from '@shared/common/constants'
 import { AccountType, NameTeamType } from '@shared/common/types'
 import { STATUS_ACCOUNT, STATUS_LOGIN } from '@shared/main/constants'
 
 import { accountLogToFile } from '@/worker/lib/accountLogToFile'
 import { isAccountActive } from '@/worker/lib/checkAccount'
 import { checkGameType } from '@/worker/lib/checkGameType'
+import { logAndNotify } from '@/worker/lib/exitAccountWithLog'
+import {
+  getLeagueFilterBlockMessage,
+  isCrawlCycleCancelled,
+  startCrawlCycle,
+  watchLeagueFilterChange
+} from '@/worker/lib/filterRecordsByMarket'
 import { findStandardTeam } from '@/worker/lib/findStandardTeam'
 import { insertRecords } from '@/worker/lib/insertRecords'
 import { systemLogToFile } from '@/worker/lib/systemLogToFile'
@@ -27,6 +34,11 @@ let gameType: string | null = null
 
 const port = parentPort
 if (!port) throw new Error('IllegalState')
+
+watchLeagueFilterChange(() => {
+  clearTable(PLATFORM.SINGBET)
+  port.postMessage({ type: 'CrawlDone', platformName: PLATFORM.SINGBET })
+})
 
 port.on('message', async (action: string) => {
   if (action == 'Start') {
@@ -92,8 +104,9 @@ const handleCrawlData = async () => {
     }
 
     for (const account of listAccount) {
+      startCrawlCycle()
       await fnCrawlData(account)
-      await setTimeout(9000)
+      if (!isCrawlCycleCancelled()) await setTimeout(5000)
     }
   }
 }
@@ -135,7 +148,16 @@ const fnCrawlData = async (account: AccountType) => {
 
   updateAccountAndNotify(account.id, { credit, cashBalance, outstanding, givenCredit, currency })
 
-  if (!isAccountActive(account.id)) return
+  if (!isAccountActive(account.id) || isCrawlCycleCancelled()) return
+
+  const leagueFilterBlockMessage = getLeagueFilterBlockMessage([MARKET_TYPES.MAIN])
+  if (leagueFilterBlockMessage) {
+    await logAndNotify(port, account, leagueFilterBlockMessage)
+    clearTable(PLATFORM.SINGBET)
+    port.postMessage({ type: 'CrawlDone', platformName: PLATFORM.SINGBET })
+    return
+  }
+
   broadcastAccountLog(`Get Soccer ${gameType}...`)
 
   const { code, message, data } = await getDataSingBet(account, gameType)
@@ -181,7 +203,7 @@ const handleData = async ({ data, account }) => {
   const eventsLength = data.length
 
   for (const event of data) {
-    if (!isCrawlActive(account)) return
+    if (!isCrawlActive(account) || isCrawlCycleCancelled()) return
 
     const game = event?.game
     if (!game || !game.LEAGUE || !game.TEAM_H || !game.TEAM_C) {
@@ -222,6 +244,8 @@ const handleData = async ({ data, account }) => {
     const time = `${String(hour).padStart(2, '0')}:${String(m).padStart(2, '0')}`
 
     const base = {
+      market: MARKET_TYPES.MAIN,
+
       gameType,
       platform: PLATFORM.SINGBET,
       idLeague: game.LID,
@@ -262,7 +286,7 @@ const handleData = async ({ data, account }) => {
     }
 
     if (records.length) {
-      insertRecords(records, SingBet)
+      insertRecords(records, SingBet, (message) => logAndNotify(port, account, message))
     }
   }
 

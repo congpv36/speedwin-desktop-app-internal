@@ -2,10 +2,13 @@ import zlib from 'zlib'
 
 import fetch from 'node-fetch'
 
-import { GAME_TYPES } from '@shared/common/constants'
-import { AccountType, NameTeamType } from '@shared/common/types'
+import { GAME_TYPES, MARKET_TYPES } from '@shared/common/constants'
+import { AccountType } from '@shared/common/types'
 import { TYPE_ODD, TYPE_ODD_DETAIL } from '@shared/main/constants'
 
+import { checkGameType } from '@/worker/lib/checkGameType'
+import { logAndNotify } from '@/worker/lib/exitAccountWithLog'
+import { filterRecordsByMarket, isCrawlCycleCancelled } from '@/worker/lib/filterRecordsByMarket'
 import { findStandardTeam } from '@/worker/lib/findStandardTeam'
 import { PLATFORM } from '@/worker/platform/platform.config'
 import {
@@ -97,211 +100,277 @@ export async function fetchJsonWithDecompress(url: string, account: AccountType,
     throw new Error('Response is not valid JSON or gzip/base64 JSON: ' + text.slice(0, 200))
   }
 }
+
+const BOOKING_LEAGUE_REGEX = /\s*-\s*BOOKINGS?\s*$/i
+const BOOKING_TEAM_REGEX = /\s*\(?\s*Total Bookings?\s*\)?\s*$/i
+const FIRST_BOOKING_TEAM_REGEX = /\s*1st\s+Bookings?\s*$/i
+
+function resolveNames(nameLeague: string, nameHome: string, nameAway: string) {
+  const isBooking = BOOKING_LEAGUE_REGEX.test(nameLeague)
+  if (
+    isBooking &&
+    (FIRST_BOOKING_TEAM_REGEX.test(nameHome) || FIRST_BOOKING_TEAM_REGEX.test(nameAway))
+  )
+    return null
+
+  const baseLeagueName = isBooking
+    ? nameLeague.replace(BOOKING_LEAGUE_REGEX, '').trim()
+    : nameLeague
+  const removeTeamSuffix = (name: string): string =>
+    isBooking ? name.replace(BOOKING_TEAM_REGEX, '').trim() : name.trim()
+  const baseHomeName = removeTeamSuffix(nameHome)
+  const baseAwayName = removeTeamSuffix(nameAway)
+
+  const standardHomeName = findStandardTeam({
+    nameTeam: baseHomeName,
+    nameLeague: baseLeagueName,
+    platform: PLATFORM.WBET
+  })
+  const standardAwayName = findStandardTeam({
+    nameTeam: baseAwayName,
+    nameLeague: baseLeagueName,
+    platform: PLATFORM.WBET
+  })
+
+  return {
+    market: isBooking ? MARKET_TYPES.BOOKING : MARKET_TYPES.MAIN,
+    league: standardHomeName?.league || baseLeagueName,
+    home: standardHomeName?.team || baseHomeName,
+    away: standardAwayName?.team || baseAwayName
+  }
+}
+
 function round(value: number, decimals = 2): number {
   return Number(value.toFixed(decimals))
 }
 
-export async function handleDataOdds_HDP(dataOdds_HDP, leagues, matchs, gameType, WBet) {
+export async function handleDataOdds_HDP(
+  dataOdds_HDP,
+  leagues,
+  matchs,
+  gameType,
+  WBet,
+  port,
+  account
+) {
+  const timeStart = new Date().getTime()
+
   for (const key in dataOdds_HDP) {
+    if (isCrawlCycleCancelled()) return
+
+    if (!checkGameType(PLATFORM.WBET, gameType)) {
+      await logAndNotify(port, account, 'GameType changed during crawl, stop processing.')
+      return
+    }
+
     const arr = dataOdds_HDP[key]
 
-    await Promise.all(
-      arr.map((item) => {
-        const idLeague = item[0]
-        const idEvent = item[1]
-
-        const submatch_id = item[2]
-        const altLineId = item[3]
-        const time_odd = item[4]
-        const index = item[7]
-        const odd =
-          index == 1
-            ? -Number(REVERSE_CONVERT_ODDS[item[8]])
-            : Number(REVERSE_CONVERT_ODDS[item[8]])
-
-        const homeIndex = index === 1 ? 10 : 9
-        const awayIndex = index === 1 ? 9 : 10
-
-        const price_home = round(Number(item[homeIndex]) * 0.1)
-        const price_away = round(Number(item[awayIndex]) * 0.1)
-
-        //Tên giải đấu
-        const league = leagues.find((league) => league[0] === idLeague)
-        const nameLeague = league ? league[4] : 'Unknown League'
-
-        // Tên trận đấu
-        const match = matchs.find((match) => match[0] === idEvent)
-        const nameHome = match ? match[5] : 'Unknown Home Team'
-        const nameAway = match ? match[6] : 'Unknown Away Team'
-
-        if (nameLeague?.includes('-')) return
-
-        if (
-          [nameLeague, nameHome, nameAway].some((name) => !name || String(name).includes('Unknown'))
-        )
-          return
-
-        const standardHomeName = findStandardTeam({
-          nameTeam: nameHome,
-          nameLeague: nameLeague,
-          platform: PLATFORM.WBET
-        }) as NameTeamType
-
-        const standardAwayName = findStandardTeam({
-          nameTeam: nameAway,
-          nameLeague: nameLeague,
-          platform: PLATFORM.WBET
-        }) as NameTeamType
-
-        const scoreRaw = GAME_TYPES.RUNNING == gameType ? match[11] : null
-        const score = scoreRaw ? scoreRaw.replace(/\s*-\s*/g, '-') : null
-
-        const stat = GAME_TYPES.RUNNING == gameType ? match[12] : null
-
-        const marketSelectionId_home_over = match[22]
-        const marketSelectionId_away_under = match[23]
-
-        const dateObj = new Date(match[8])
-
-        const date = dateObj.toLocaleDateString('en-US', {
-          day: '2-digit',
-          month: '2-digit'
-        })
-
-        const time = dateObj.toLocaleTimeString('en-GB', {
-          hour: '2-digit',
-          minute: '2-digit',
-          hour12: false
-        })
-
-        WBet.create({
-          gameType,
-          platform: PLATFORM.WBET,
-          idLeague,
-          nameLeague,
-          idEvent,
-          nameHome,
-          nameAway,
-          league: standardHomeName?.league || nameLeague,
-          home: standardHomeName?.team || nameHome,
-          away: standardAwayName?.team || nameAway,
-          number: TYPE_ODD_HDP[time_odd],
-          date,
-          time,
-          score: gameType == GAME_TYPES.RUNNING ? score : null,
-          redCard: GAME_TYPES.RUNNING == gameType ? '0-0' : null,
-          stat,
-          hdp_point: Number(odd),
-          home_over: price_home,
-          away_under: price_away,
-          type: TYPE_ODD.HDP,
-          typeOdd: TYPE_ODD_DETAIL.HDP,
-          HDP: item[8],
-          marketSelectionId_home_over,
-          marketSelectionId_away_under,
-          altLineId,
-          submatch_id,
-          specialOdd: 5
-        })
-      })
+    await logAndNotify(
+      port,
+      account,
+      `Handle Data Odds.(${key}/${new Date().getTime() - timeStart}ms)`
     )
+
+    for (const item of arr) {
+      const idLeague = item[0]
+      const idEvent = item[1]
+
+      const submatch_id = item[2]
+      const altLineId = item[3]
+      const time_odd = item[4]
+      const index = item[7]
+      const odd =
+        index == 1 ? -Number(REVERSE_CONVERT_ODDS[item[8]]) : Number(REVERSE_CONVERT_ODDS[item[8]])
+
+      const homeIndex = index === 1 ? 10 : 9
+      const awayIndex = index === 1 ? 9 : 10
+
+      const price_home = round(Number(item[homeIndex]) * 0.1)
+      const price_away = round(Number(item[awayIndex]) * 0.1)
+
+      //Tên giải đấu
+      const league = leagues.find((league) => league[0] === idLeague)
+      const nameLeague = league ? league[4] : 'Unknown League'
+
+      // Tên trận đấu
+      const match = matchs.find((match) => match[0] === idEvent)
+      const nameHome = match ? match[5] : 'Unknown Home Team'
+      const nameAway = match ? match[6] : 'Unknown Away Team'
+
+      if (nameLeague?.includes('-') && !BOOKING_LEAGUE_REGEX.test(nameLeague)) continue
+      if (
+        [nameLeague, nameHome, nameAway].some((name) => !name || String(name).includes('Unknown'))
+      )
+        continue
+
+      const resolved = resolveNames(nameLeague, nameHome, nameAway)
+      if (!resolved) continue
+
+      const scoreRaw = GAME_TYPES.RUNNING == gameType ? match[11] : null
+      const score = scoreRaw ? scoreRaw.replace(/\s*-\s*/g, '-') : null
+
+      const stat = GAME_TYPES.RUNNING == gameType ? match[12] : null
+
+      const marketSelectionId_home_over = match[22]
+      const marketSelectionId_away_under = match[23]
+
+      const dateObj = new Date(match[8])
+
+      const date = dateObj.toLocaleDateString('en-US', {
+        day: '2-digit',
+        month: '2-digit'
+      })
+
+      const time = dateObj.toLocaleTimeString('en-GB', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+      })
+
+      if (!filterRecordsByMarket([{ market: resolved.market }]).length) continue
+
+      WBet.create({
+        market: resolved.market,
+        gameType,
+        date,
+        time,
+        platform: PLATFORM.WBET,
+        idLeague,
+        nameLeague,
+        idEvent,
+        nameHome,
+        nameAway,
+        league: resolved.league,
+        home: resolved.home,
+        away: resolved.away,
+        number: TYPE_ODD_HDP[time_odd],
+        score,
+        redCard: GAME_TYPES.RUNNING == gameType ? '0-0' : null,
+        stat,
+        hdp_point: Number(odd),
+        home_over: price_home,
+        away_under: price_away,
+        type: TYPE_ODD.HDP,
+        typeOdd: TYPE_ODD_DETAIL.HDP,
+        HDP: item[8],
+        marketSelectionId_home_over,
+        marketSelectionId_away_under,
+        altLineId,
+        submatch_id,
+        specialOdd: 5
+      })
+    }
   }
 }
 
-export async function handleDataOdds_OU(dataOdds_OU, leagues, matchs, gameType, WBet) {
+export async function handleDataOdds_OU(
+  dataOdds_OU,
+  leagues,
+  matchs,
+  gameType,
+  WBet,
+  port,
+  account
+) {
+  const timeStart = new Date().getTime()
+
   for (const key in dataOdds_OU) {
+    if (isCrawlCycleCancelled()) return
+
+    if (!checkGameType(PLATFORM.WBET, gameType)) {
+      await logAndNotify(port, account, 'GameType changed during crawl, stop processing.')
+      return
+    }
+
     const arr = dataOdds_OU[key]
 
-    await Promise.all(
-      arr.map((item) => {
-        const idLeague = item[0]
-        const idEvent = item[1]
-        const submatch_id = item[2]
-        const altLineId = item[3]
-        const time_odd = item[4]
-        const odd = Number(REVERSE_CONVERT_ODDS[item[8]])
-
-        const price_home = round(Number(item[12]) * 0.1)
-        const price_away = round(Number(item[11]) * 0.1)
-
-        //Tên giải đấu
-        const league = leagues.find((league) => league[0] === idLeague)
-        const nameLeague = league ? league[4] : 'Unknown League'
-        // Tên trận đấu
-        const match = matchs.find((match) => match[0] === idEvent)
-        const nameHome = match ? match[5] : 'Unknown Home Team'
-        const nameAway = match ? match[6] : 'Unknown Away Team'
-
-        if (nameLeague?.includes('-')) return
-
-        if (
-          [nameLeague, nameHome, nameAway].some((name) => !name || String(name).includes('Unknown'))
-        )
-          return
-
-        const standardHomeName = findStandardTeam({
-          nameTeam: nameHome,
-          nameLeague: nameLeague,
-          platform: PLATFORM.WBET
-        }) as NameTeamType
-
-        const standardAwayName = findStandardTeam({
-          nameTeam: nameAway,
-          nameLeague: nameLeague,
-          platform: PLATFORM.WBET
-        }) as NameTeamType
-
-        const scoreRaw = GAME_TYPES.RUNNING == gameType ? match[11] : null
-        const score = scoreRaw ? scoreRaw.replace(/\s*-\s*/g, '-') : null
-
-        const stat = GAME_TYPES.RUNNING == gameType ? match[12] : null
-
-        const marketSelectionId_home_over = match[22]
-        const marketSelectionId_away_under = match[23]
-
-        const dateObj = new Date(match[8])
-
-        const date = dateObj.toLocaleDateString('en-US', {
-          day: '2-digit',
-          month: '2-digit'
-        })
-
-        const time = dateObj.toLocaleTimeString('en-GB', {
-          hour: '2-digit',
-          minute: '2-digit',
-          hour12: false
-        })
-
-        WBet.create({
-          gameType,
-          platform: PLATFORM.WBET,
-          idLeague,
-          nameLeague,
-          idEvent,
-          nameHome,
-          nameAway,
-          league: standardHomeName?.league || nameLeague,
-          home: standardHomeName?.team || nameHome,
-          away: standardAwayName?.team || nameAway,
-          number: TYPE_ODD_OU[time_odd],
-          date,
-          time,
-          score: gameType == GAME_TYPES.RUNNING ? score : null,
-          redCard: GAME_TYPES.RUNNING == gameType ? '0-0' : null,
-          stat,
-          hdp_point: Number(odd),
-          home_over: price_home,
-          away_under: price_away,
-          type: TYPE_ODD.OU,
-          typeOdd: TYPE_ODD_DETAIL.OU,
-          HDP: item[8],
-          marketSelectionId_home_over,
-          marketSelectionId_away_under,
-          altLineId,
-          submatch_id,
-          specialOdd: 7
-        })
-      })
+    await logAndNotify(
+      port,
+      account,
+      `Handle Data Odds.(${key}/${new Date().getTime() - timeStart}ms)`
     )
+
+    for (const item of arr) {
+      const idLeague = item[0]
+      const idEvent = item[1]
+      const submatch_id = item[2]
+      const altLineId = item[3]
+      const time_odd = item[4]
+      const odd = Number(REVERSE_CONVERT_ODDS[item[8]])
+
+      const price_home = round(Number(item[12]) * 0.1)
+      const price_away = round(Number(item[11]) * 0.1)
+
+      //Tên giải đấu
+      const league = leagues.find((league) => league[0] === idLeague)
+      const nameLeague = league ? league[4] : 'Unknown League'
+      // Tên trận đấu
+      const match = matchs.find((match) => match[0] === idEvent)
+      const nameHome = match ? match[5] : 'Unknown Home Team'
+      const nameAway = match ? match[6] : 'Unknown Away Team'
+
+      if (nameLeague?.includes('-') && !BOOKING_LEAGUE_REGEX.test(nameLeague)) continue
+      if (
+        [nameLeague, nameHome, nameAway].some((name) => !name || String(name).includes('Unknown'))
+      )
+        continue
+
+      const resolved = resolveNames(nameLeague, nameHome, nameAway)
+      if (!resolved) continue
+
+      const scoreRaw = GAME_TYPES.RUNNING == gameType ? match[11] : null
+      const score = scoreRaw ? scoreRaw.replace(/\s*-\s*/g, '-') : null
+
+      const stat = GAME_TYPES.RUNNING == gameType ? match[12] : null
+
+      const marketSelectionId_home_over = match[22]
+      const marketSelectionId_away_under = match[23]
+
+      const dateObj = new Date(match[8])
+
+      const date = dateObj.toLocaleDateString('en-US', {
+        day: '2-digit',
+        month: '2-digit'
+      })
+
+      const time = dateObj.toLocaleTimeString('en-GB', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+      })
+
+      if (!filterRecordsByMarket([{ market: resolved.market }]).length) continue
+
+      WBet.create({
+        market: resolved.market,
+        gameType,
+        date,
+        time,
+        platform: PLATFORM.WBET,
+        idLeague,
+        nameLeague,
+        idEvent,
+        nameHome,
+        nameAway,
+        league: resolved.league,
+        home: resolved.home,
+        away: resolved.away,
+        number: TYPE_ODD_OU[time_odd],
+        score,
+        redCard: GAME_TYPES.RUNNING == gameType ? '0-0' : null,
+        stat,
+        hdp_point: Number(odd),
+        home_over: price_home,
+        away_under: price_away,
+        type: TYPE_ODD.OU,
+        typeOdd: TYPE_ODD_DETAIL.OU,
+        HDP: item[8],
+        marketSelectionId_home_over,
+        marketSelectionId_away_under,
+        altLineId,
+        submatch_id,
+        specialOdd: 7
+      })
+    }
   }
 }
