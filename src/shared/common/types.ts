@@ -374,6 +374,7 @@ export type AccountType = {
   socketUrl: string
   parent_id: string
   uid: string
+  ltype: string | null
 }
 
 export interface DataPlatformType extends SportsBookType {

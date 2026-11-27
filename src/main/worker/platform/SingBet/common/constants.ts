@@ -1,11 +1,5 @@
 import { FH, FT, GAME_TYPES } from '@shared/common/constants'
 
-// export const API_BASE_URL = 'https://hga050.com'
-
-// export const API_ENDPOINTS = {
-//   BASE: `${API_BASE_URL}/transform.php?ver=2026-01-05-rmbanner_132`
-// }
-
 export const GAME_TYPE_SHOW_TYPE = {
   [GAME_TYPES.EARLY]: 'early',
   [GAME_TYPES.TODAY]: 'today',
@@ -16,6 +10,12 @@ export const GAME_TYPE_R_TYPE = {
   [GAME_TYPES.EARLY]: 'r',
   [GAME_TYPES.TODAY]: 'rnou',
   [GAME_TYPES.RUNNING]: 'rrnou'
+}
+
+export const GAME_TYPE_BOOKING_R_TYPE = {
+  [GAME_TYPES.EARLY]: 'rn',
+  [GAME_TYPES.TODAY]: 'rn',
+  [GAME_TYPES.RUNNING]: 'rrn'
 }
 
 export const GAME_TYPE_FILTER = {
