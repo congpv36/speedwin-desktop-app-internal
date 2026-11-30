@@ -13,6 +13,7 @@ import { GAME_TYPES } from '@shared/common/constants'
 import { OVER, SPREAD, UNDER } from '@shared/common/constants'
 import { DataCrawlType } from '@shared/common/types'
 
+import { isSkipByGameCommission } from '../lib/checkGameCommission'
 import { TABLE_NAME_BY_PLATFORM } from '../platform/platform.config'
 
 import { calculateProfit } from '@/worker/lib/calculateProfit'
@@ -84,6 +85,20 @@ async function handleCombinationPlatform(platformPair: PlatformPairType) {
 
     if (isValidData(dataCrawlPlatform2) == false) continue
 
+    if (
+      isSkipByGameCommission(
+        dataCrawlPlatform1.home_over,
+        dataCrawlPlatform1.away_under,
+        settingInfo
+      ) ||
+      isSkipByGameCommission(
+        dataCrawlPlatform2.home_over,
+        dataCrawlPlatform2.away_under,
+        settingInfo
+      )
+    )
+      continue
+
     //[Setting] - Check General Setting (1st Half - 2nd Half)
     // if (!isCheckNumberHalf(dataCrawlPlatform1, settingInfo)) continue
 
@@ -106,7 +121,7 @@ async function handleCombinationPlatform(platformPair: PlatformPairType) {
       const profitResult = calculateProfit(Number(odd1), Number(odd2))
       if (profitResult.status !== 'OK') continue
 
-      const checkOdds = checkOddsSetting(odd1, odd2, profitResult.profit)
+      const checkOdds = checkOddsSetting(odd1, odd2)
 
       const score =
         gameType === GAME_TYPES.RUNNING
