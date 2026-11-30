@@ -23,6 +23,7 @@ type SyncConfig<T, R = T> = {
   model: {
     findAll: () => R[]
     insertMany: (data: R[]) => void
+    getColumns: () => string[]
   }
   transform?: (item: T) => R
 }
@@ -33,7 +34,13 @@ const syncIfEmpty = <T, R = T>({ data, model, transform }: SyncConfig<T, R>) => 
   const existed = model.findAll()
   if (existed.length > 0) return
 
-  const insertData = transform ? data.map(transform) : (data as unknown as R[])
+  const columns = new Set(model.getColumns())
+  const insertData = (transform ? data.map(transform) : (data as unknown as R[])).map(
+    (item) =>
+      Object.fromEntries(
+        Object.entries(item as Record<string, unknown>).filter(([key]) => columns.has(key))
+      ) as R
+  )
   model.insertMany(insertData)
 }
 

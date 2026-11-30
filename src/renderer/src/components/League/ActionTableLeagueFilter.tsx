@@ -58,13 +58,13 @@ const ActionTableLeagueFilter = ({ handleCopy, handlePaste }) => {
       <div className="flex items-center gap-2">
         <button
           onClick={handlePaste}
-          className="px-3 py-1.5 bg-white border border-border-default rounded  text-sm hover:border-brand-color hover:bg-brand-color hover:text-white transition-colors duration-200 whitespace-nowrap"
+          className="px-3 py-1.5 bg-white border border-border-default rounded  text-sm hover:border-blue-500 hover:bg-blue-500 hover:text-white transition-colors duration-200 whitespace-nowrap"
         >
           {t('paste_league')}
         </button>
         <button
           onClick={handleCopy}
-          className="px-3 py-1.5 bg-white border border-border-default rounded  text-sm hover:border-brand-color hover:bg-brand-color hover:text-white transition-colors duration-200 whitespace-nowrap"
+          className="px-3 py-1.5 bg-white border border-border-default rounded  text-sm hover:border-blue-500 hover:bg-blue-500 hover:text-white transition-colors duration-200 whitespace-nowrap"
         >
           {t('copy_league')}
         </button>

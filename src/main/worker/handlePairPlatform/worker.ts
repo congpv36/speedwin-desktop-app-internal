@@ -63,7 +63,7 @@ async function handleCombinationPlatform(platformPair: PlatformPairType) {
       clearTablesForGameType()
       return
     }
-    const { league, home, away, market, typeOdd, hdp_point, number, score } = dataCrawlPlatform1
+    const { league, home, away, typeOdd, hdp_point, number, score } = dataCrawlPlatform1
     if (!league || !home || !away) continue
 
     const isRunning = settingInfo.gameType === GAME_TYPES.RUNNING
@@ -75,7 +75,6 @@ async function handleCombinationPlatform(platformPair: PlatformPairType) {
       league,
       home,
       away,
-      market,
       typeOdd,
       hdp_point,
       number

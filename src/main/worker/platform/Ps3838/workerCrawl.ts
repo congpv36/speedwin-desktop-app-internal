@@ -20,20 +20,13 @@ import {
   SPREAD,
   TOTAL
 } from '@shared/common/constants'
-import { CONVERT_HDP, MARKET_TYPES } from '@shared/common/constants'
+import { CONVERT_HDP } from '@shared/common/constants'
 import { AccountType, NameTeamType } from '@shared/common/types'
 import { OPTIONS_PROXY, STATUS_ACCOUNT, STATUS_LOGIN } from '@shared/main/constants'
 
 import { accountLogToFile } from '@/worker/lib/accountLogToFile'
 import { isAccountActive } from '@/worker/lib/checkAccount'
 import { checkGameType } from '@/worker/lib/checkGameType'
-import { logAndNotify } from '@/worker/lib/exitAccountWithLog'
-import {
-  getLeagueFilterBlockMessage,
-  isCrawlCycleCancelled,
-  startCrawlCycle,
-  watchLeagueFilterChange
-} from '@/worker/lib/filterRecordsByMarket'
 import { findStandardTeam } from '@/worker/lib/findStandardTeam'
 import { formatName } from '@/worker/lib/formatName'
 import { insertRecords } from '@/worker/lib/insertRecords'
@@ -51,103 +44,52 @@ import {
 import { buildPlatformUrl, buildTokenHeaders, parseTokens } from '@/worker/platform/Ps3838/helper'
 
 // Raw odds array indices are fixed by the Ps3838 API response shape.
-const ODD_LINE_CONFIGS = [
+const HDP_INDICES = { hdp: 1, homeOver: 3, awayUnder: 4, altLineId: 7, specialOdd: 8 }
+const OU_INDICES = { hdp: 1, homeOver: 2, awayUnder: 3, altLineId: 4, specialOdd: 5 }
+
+const ODD_CONFIGS = [
   {
-    period: '0',
-    sub: 0,
+    path: ['0', '0'],
     number: FT,
     type: 'HDP',
     typeOdd: SPREAD,
     betType: HDP_FT,
-    skipZeroOdds: true,
-    altLineIndex: 7,
-    pointIndex: 1,
-    overIndex: 3,
-    underIndex: 4,
-    specialOddIndex: 8
+    indices: HDP_INDICES,
+    hasZeroGuard: true
   },
   {
-    period: '0',
-    sub: 1,
+    path: ['0', '1'],
     number: FT,
     type: 'OU',
     typeOdd: TOTAL,
     betType: OU_FT,
-    skipZeroOdds: true,
-    altLineIndex: 4,
-    pointIndex: 1,
-    overIndex: 2,
-    underIndex: 3,
-    specialOddIndex: 5
+    indices: OU_INDICES,
+    hasZeroGuard: true
   },
   {
-    period: '1',
-    sub: 0,
+    path: ['1', '0'],
     number: FH,
     type: 'HDP',
     typeOdd: SPREAD,
     betType: HDP_FH,
-    skipZeroOdds: false,
-    altLineIndex: 7,
-    pointIndex: 1,
-    overIndex: 3,
-    underIndex: 4,
-    specialOddIndex: 8
+    indices: HDP_INDICES,
+    hasZeroGuard: false
   },
   {
-    period: '1',
-    sub: 1,
+    path: ['1', '1'],
     number: FH,
     type: 'OU',
     typeOdd: TOTAL,
     betType: OU_FH,
-    skipZeroOdds: false,
-    altLineIndex: 4,
-    pointIndex: 1,
-    overIndex: 2,
-    underIndex: 3,
-    specialOddIndex: 5
+    indices: OU_INDICES,
+    hasZeroGuard: false
   }
 ] as const
 
 let gameType: string | null = null
 
-const BOOKING_ODD_LINE_CONFIGS = ODD_LINE_CONFIGS.map((config) => ({
-  ...config,
-  sub: config.sub + 2
-}))
-
-const X_APP_DATA =
-  'dpAOW=q9pmurY_jhI_X;pctag=dc821180-c6c2-4fe5-adaa-5fd0e6fcce72;directusToken=TwEdnphtyxsfMpXoJkCkWaPsL2KJJ3lo;PCTR=1947977955312;BrowserSessionId=d4f68c87-aaba-4d2c-a108-403d6a0331ea;_og=QQ%3D%3D;_ulp=aEJSR05ZdTBuUjZxYldBTUhPQm0wZzFPcXdVbnd5dnhDZ3cwa040QUtlKzc1eHpJMlJOYUx3TG5FZitRcGdrcWJmbk5GWkltSDNQWEJPVkVDR0Npd3c9PXwyOTA2N2ZjNTRkNTk0ZDZlMWEzMzQzOTNiMjkxNDMyMA%3D%3D;custid=id%3DBCB3700234%26login%3D202609232059%26roundTrip%3D202609232059%26hash%3D09ED7967BCBEEBF58E94F9A79D74C272;_userDefaultView=COMPACT;__prefs=W251bGwsNCwxLDAsMSxudWxsLGZhbHNlLDAuMDAwMCxmYWxzZSx0cnVlLCJBTEwiLC0xLG51bGwsdHJ1ZSx0cnVlLGZhbHNlLGZhbHNlLG51bGwsbnVsbCx0cnVlLCJTTUFMTCIsMSx0cnVlXQ%3D%3D;lang=en_US'
-
-type OddLineConfig = {
-  period: string
-  sub: number
-  number: string | number
-  type: string
-  typeOdd: string
-  betType: string | number
-  skipZeroOdds: boolean
-  altLineIndex: number
-  pointIndex: number
-  overIndex: number
-  underIndex: number
-  specialOddIndex: number
-}
-
-type DetailFetchContext = {
-  loginURL: string
-  headers: Record<string, string>
-  proxyAgent?: any
-}
-
 const port = parentPort
 if (!port) throw new Error('IllegalState')
-
-watchLeagueFilterChange(() => {
-  clearTable(PLATFORM.PS3838)
-  port.postMessage({ type: 'CrawlDone', platformName: PLATFORM.PS3838 })
-})
 
 port.on('message', async (action: string) => {
   if (action == 'Start') {
@@ -210,32 +152,11 @@ const handleCrawlData = async () => {
     }
 
     for (const account of listAccount) {
-      startCrawlCycle()
       await fnCrawlData(account)
-      if (!isCrawlCycleCancelled()) await setTimeout(5000)
+      await setTimeout(5000)
     }
   }
 }
-
-const RATE_LIMIT_BASE_MS = 30000
-const RATE_LIMIT_MAX_MS = 5 * 60 * 1000
-let rateLimitedUntil = 0
-let rateLimitBackoffMs = 0
-
-const isRateLimited = () => Date.now() < rateLimitedUntil
-
-const markRateLimited = (retryAfterSec?: number) => {
-  rateLimitBackoffMs = rateLimitBackoffMs
-    ? Math.min(rateLimitBackoffMs * 2, RATE_LIMIT_MAX_MS)
-    : RATE_LIMIT_BASE_MS
-  rateLimitedUntil = Date.now() + Math.max(rateLimitBackoffMs, (retryAfterSec ?? 0) * 1000)
-}
-
-const notifyRateLimited = (account: AccountType) => {
-  const seconds = Math.ceil((rateLimitedUntil - Date.now()) / 1000)
-  return logAndNotify(port, account, `Rate limited by Ps3838, retry in ${seconds}s...`)
-}
-
 const fnCrawlData = async (account: AccountType) => {
   const settings = Setting.findAll() as SettingSchemaType[]
   if (!settings.length) return
@@ -260,11 +181,6 @@ const fnCrawlData = async (account: AccountType) => {
 
     exitAccountWithLog(account.id, 'GameType changed, check box refresh to sync.')
 
-    return
-  }
-
-  if (isRateLimited()) {
-    await notifyRateLimited(account)
     return
   }
 
@@ -319,17 +235,6 @@ const fnCrawlData = async (account: AccountType) => {
 
   updateAccountAndNotify(account.id, { cashBalance, outstanding, givenCredit, credit, currency })
 
-  const leagueFilterBlockMessage = getLeagueFilterBlockMessage([
-    MARKET_TYPES.MAIN,
-    MARKET_TYPES.BOOKING
-  ])
-  if (leagueFilterBlockMessage) {
-    await logAndNotify(port, account, leagueFilterBlockMessage)
-    clearTable(PLATFORM.PS3838)
-    port.postMessage({ type: 'CrawlDone', platformName: PLATFORM.PS3838 })
-    return
-  }
-
   try {
     const tokens = parseTokens(account.token)
     const resKeepAlive = await fetch(buildPlatformUrl(account, 'KEEP_ALIVE'), {
@@ -357,32 +262,18 @@ const fnCrawlData = async (account: AccountType) => {
       'Program'
     )
 
-    const requestHeaders = {
-      ...buildHeadersPs3838(account, vHucode),
-      ...buildTokenHeaders(tokens),
-      'x-app-data': X_APP_DATA,
-      Cookie: account.cookie
-    }
-
     const url = `${account.loginURL}sports-service/sv/odds/events?mk=${mk}&sp=29&ot=4&btg=1&o=1&lg=&ev=&d=&l=100&v=0&me=0&more=false&c=MY&tm=0&g=QQ%3D%3D&pa=0&cl=100&_g=0&wm=dz&_=${Date.now()}&locale=en_US`
     const res = await fetch(url, {
       method: 'GET',
-      headers: requestHeaders,
+      headers: {
+        ...buildHeadersPs3838(account, vHucode),
+        ...buildTokenHeaders(tokens),
+        'x-app-data':
+          'dpAOW=q9pmurY_jhI_X;pctag=dc821180-c6c2-4fe5-adaa-5fd0e6fcce72;directusToken=TwEdnphtyxsfMpXoJkCkWaPsL2KJJ3lo;PCTR=1947977955312;BrowserSessionId=d4f68c87-aaba-4d2c-a108-403d6a0331ea;_og=QQ%3D%3D;_ulp=aEJSR05ZdTBuUjZxYldBTUhPQm0wZzFPcXdVbnd5dnhDZ3cwa040QUtlKzc1eHpJMlJOYUx3TG5FZitRcGdrcWJmbk5GWkltSDNQWEJPVkVDR0Npd3c9PXwyOTA2N2ZjNTRkNTk0ZDZlMWEzMzQzOTNiMjkxNDMyMA%3D%3D;custid=id%3DBCB3700234%26login%3D202609232059%26roundTrip%3D202609232059%26hash%3D09ED7967BCBEEBF58E94F9A79D74C272;_userDefaultView=COMPACT;__prefs=W251bGwsNCwxLDAsMSxudWxsLGZhbHNlLDAuMDAwMCxmYWxzZSx0cnVlLCJBTEwiLC0xLG51bGwsdHJ1ZSx0cnVlLGZhbHNlLGZhbHNlLG51bGwsbnVsbCx0cnVlLCJTTUFMTCIsMSx0cnVlXQ%3D%3D;lang=en_US',
+        Cookie: account.cookie
+      },
       ...(proxyAgent && { agent: proxyAgent })
     })
-
-    if (res.status === 429) {
-      const body = await res.json().catch(() => null)
-      markRateLimited(body?.retry_after)
-      await accountLogToFile(
-        account.platformName,
-        account.loginID,
-        `Rate limited (429) on events, backoff ${rateLimitBackoffMs / 1000}s`,
-        'Program'
-      )
-      await notifyRateLimited(account)
-      return
-    }
 
     const contentType = res.headers.get('content-type') || ''
     if (!contentType.includes('application/json')) {
@@ -393,18 +284,11 @@ const fnCrawlData = async (account: AccountType) => {
 
     const resData = await res.json()
 
-    rateLimitBackoffMs = 0
-
-    const dataKey = mk === 2 ? 'l' : 'n'
-    const dataPs3838: any[] = resData?.[dataKey]?.[0]?.[2] ?? []
-
-    if (!Array.isArray(resData?.[dataKey])) {
-      await accountLogToFile(
-        account.platformName,
-        account.loginID,
-        `Unexpected events response (mk=${mk}): ${JSON.stringify(resData).slice(0, 1000)}`,
-        'Program'
-      )
+    let dataPs3838: any
+    if (mk === 0 || mk === 1) {
+      dataPs3838 = resData.n[0][2]
+    } else if (mk === 2) {
+      dataPs3838 = resData.l[0][2]
     }
 
     if (!dataPs3838.length) {
@@ -426,13 +310,7 @@ const fnCrawlData = async (account: AccountType) => {
       return
     }
 
-    const detailContext: DetailFetchContext = {
-      loginURL: account.loginURL,
-      headers: requestHeaders,
-      proxyAgent
-    }
-
-    await handleData({ dataPs3838, account, detailContext })
+    await handleData({ dataPs3838, account })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     console.error('Error Crawl Data Ps3838:', message)
@@ -452,100 +330,7 @@ const fnCrawlData = async (account: AccountType) => {
   }
 }
 
-const DETAIL_FETCH_INTERVAL_MS = 300
-let lastDetailFetchAt = 0
-
-const fetchEventDetail = async (context: DetailFetchContext, idEvent: number) => {
-  const waitMs = lastDetailFetchAt + DETAIL_FETCH_INTERVAL_MS - Date.now()
-  if (waitMs > 0) await setTimeout(waitMs)
-  lastDetailFetchAt = Date.now()
-
-  const url = `${context.loginURL}sports-service/sv/compact/events?btg=1&c=&cl=100&d=&ec=&ev=${idEvent}&g=QQ%3D%3D&hle=false&ic=false&ice=false&inl=false&l=100&lang=&lg=&lv=&me=${idEvent}&me01=0&mk=3&more=false&o=1&ot=4&pa=0&pimo=0%2C1%2C8%2C39%2C2%2C3%2C6%2C7%2C4%2C5&pn=-1&pv=1&ru=&sp=29&tm=0&v=&locale=en_US&_=${Date.now()}&withCredentials=true`
-
-  try {
-    const res = await fetch(url, {
-      method: 'GET',
-      headers: context.headers,
-      ...(context.proxyAgent && { agent: context.proxyAgent })
-    })
-
-    if (res.status === 429) {
-      const body = await res.json().catch(() => null)
-      markRateLimited(body?.retry_after)
-      return null
-    }
-
-    const contentType = res.headers.get('content-type') || ''
-    if (!contentType.includes('application/json')) return null
-
-    return await res.json()
-  } catch (error) {
-    await systemLogToFile(
-      `Error Fetch Event Detail Ps3838 (${idEvent}): ${JSON.stringify(error)}`,
-      'Error'
-    )
-    return null
-  }
-}
-
-const findDetailMainEvent = (detail: any, idEvent: number) => {
-  for (const key of ['n', 'l']) {
-    for (const sport of detail?.[key] ?? []) {
-      for (const league of sport?.[2] ?? []) {
-        const found = (league?.[2] ?? []).find((item: any) => item?.[0] === idEvent)
-        if (found) return found
-      }
-    }
-  }
-  return null
-}
-
-const buildOddRecords = (
-  event: any,
-  configs: readonly OddLineConfig[],
-  base: Record<string, any>
-) => {
-  const result: any[] = []
-
-  for (const oddConfig of configs) {
-    const lines = event?.[8]?.[oddConfig.period]?.[oddConfig.sub]
-    if (!Array.isArray(lines) || !lines.length) continue
-
-    for (const line of lines) {
-      if (!Array.isArray(line)) continue
-
-      const homeOver = +line[oddConfig.overIndex]
-      const awayUnder = +line[oddConfig.underIndex]
-      if (oddConfig.skipZeroOdds && (homeOver === 0 || awayUnder === 0)) continue
-
-      result.push({
-        ...base,
-        number: oddConfig.number,
-        type: oddConfig.type,
-        altLineId: line[oddConfig.altLineIndex],
-        hdp_point: line[oddConfig.pointIndex],
-        home_over: homeOver,
-        away_under: awayUnder,
-        typeOdd: oddConfig.typeOdd,
-        specialOdd: line[oddConfig.specialOddIndex],
-        betType: oddConfig.betType,
-        HDP: CONVERT_HDP[toPositiveNumber(line[oddConfig.pointIndex])]
-      })
-    }
-  }
-
-  return result
-}
-
-const handleData = async ({
-  dataPs3838,
-  account,
-  detailContext
-}: {
-  dataPs3838: any
-  account: AccountType
-  detailContext: DetailFetchContext
-}) => {
+const handleData = async ({ dataPs3838, account }) => {
   clearTable(PLATFORM.PS3838)
 
   if (!gameType || gameType === GAME_TYPES.NONE) return
@@ -555,10 +340,8 @@ const handleData = async ({
   const records: any[] = []
   const eventsLength = dataPs3838.length
 
-  for (const [leagueIndex, league] of dataPs3838.entries()) {
-    if (!isCrawlActive(account) || isCrawlCycleCancelled()) return
-
-    const timeLeagueStart = new Date().getTime()
+  for (const league of dataPs3838) {
+    if (!isCrawlActive(account)) return
 
     const [id, name, events] = league
 
@@ -566,7 +349,7 @@ const handleData = async ({
     if (hasCorners) continue
 
     for (const event of events) {
-      if (!isCrawlActive(account) || isCrawlCycleCancelled()) return
+      if (!isCrawlActive(account)) return
 
       const idEvent = event[0]
       const home = event[1].trim()
@@ -604,65 +387,52 @@ const handleData = async ({
 
       if (gameType == GAME_TYPES.RUNNING && !score && !redCard && !stat) continue
 
-      const detail = await fetchEventDetail(detailContext, idEvent)
-      if (isRateLimited()) {
-        await accountLogToFile(
-          account.platformName,
-          account.loginID,
-          `Rate limited (429) on event detail ${idEvent}, backoff ${rateLimitBackoffMs / 1000}s`,
-          'Program'
-        )
-        await notifyRateLimited(account)
-        return
-      }
+      for (const config of ODD_CONFIGS) {
+        const periods = event[8]?.[config.path[0]]?.[config.path[1]]
+        if (!periods?.length) continue
 
-      if (!isCrawlActive(account) || isCrawlCycleCancelled()) return
+        if (!isCrawlActive(account)) return
 
-      const mainEvent = findDetailMainEvent(detail, idEvent) ?? event
-      const bookingEvent = detail?.be?.[3] ?? null
+        const { hdp, homeOver, awayUnder, altLineId, specialOdd } = config.indices
 
-      const base = {
-        gameType,
-        date,
-        time,
-        platform: PLATFORM.PS3838,
-        idLeague: id,
-        nameLeague: name,
-        idEvent,
-        nameHome: home,
-        nameAway: away,
-        score,
-        redCard,
-        stat,
-        league: standardHomeName?.league || name,
-        home: standardHomeName?.team || home,
-        away: standardAwayName?.team || away
-      }
+        for (const period of periods) {
+          if (!isCrawlActive(account)) return
+          if (config.hasZeroGuard && (+period[homeOver] == 0 || +period[awayUnder] == 0)) continue
 
-      records.push(
-        ...buildOddRecords(mainEvent, ODD_LINE_CONFIGS, { market: MARKET_TYPES.MAIN, ...base })
-      )
-
-      if (bookingEvent) {
-        records.push(
-          ...buildOddRecords(bookingEvent, BOOKING_ODD_LINE_CONFIGS, {
-            ...base,
-            market: MARKET_TYPES.BOOKING,
-            idEvent: bookingEvent[0]
+          records.push({
+            gameType,
+            platform: PLATFORM.PS3838,
+            idLeague: id,
+            nameLeague: name,
+            idEvent,
+            nameHome: home,
+            nameAway: away,
+            number: config.number,
+            date,
+            time,
+            score,
+            redCard,
+            stat,
+            type: config.type,
+            altLineId: period[altLineId],
+            hdp_point: period[hdp],
+            home_over: +period[homeOver],
+            away_under: +period[awayUnder],
+            typeOdd: config.typeOdd,
+            league: standardHomeName?.league || name,
+            home: standardHomeName?.team || home,
+            away: standardAwayName?.team || away,
+            specialOdd: period[specialOdd],
+            betType: config.betType,
+            HDP: CONVERT_HDP[toPositiveNumber(period[hdp])]
           })
-        )
+
+          insertRecords(records, Ps3838)
+        }
       }
 
-      insertRecords(records, Ps3838, (message) => logAndNotify(port, account, message))
-
-      if (!isCrawlActive(account) || isCrawlCycleCancelled()) return
+      if (!isCrawlActive(account)) return
     }
-
-    const timeLeagueEnd = new Date().getTime()
-    if (!isAccountActive(account.id)) return
-    broadcastAccountLog(
-      `Handle Data League Done. (${leagueIndex + 1}/${eventsLength}, ${timeLeagueEnd - timeLeagueStart}ms)`
-    )
   }
 
   if (records.length > 0) {

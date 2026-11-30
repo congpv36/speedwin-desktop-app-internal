@@ -1,12 +1,10 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import fetch from 'node-fetch'
 
-import { MARKET_TYPES } from '@shared/common/constants'
 import { AccountType } from '@shared/common/types'
 
 import { accountLogToFile } from '@/worker/lib/accountLogToFile'
 import {
-  GAME_TYPE_BOOKING_R_TYPE,
   GAME_TYPE_FILTER,
   GAME_TYPE_R_TYPE,
   GAME_TYPE_SHOW_TYPE
@@ -19,24 +17,15 @@ import {
   normalizeEvents
 } from '@/worker/platform/SingBet/helper'
 
-export const getDataSingBet = async (
-  account: AccountType,
-  gameType: string,
-  market: string = MARKET_TYPES.MAIN
-) => {
-  const label =
-    market === MARKET_TYPES.BOOKING ? `Soccer ${gameType} Bookings` : `Soccer ${gameType}`
+export const getDataSingBet = async (account: AccountType, gameType: string) => {
+  const label = `Soccer ${gameType}`
   try {
     const proxyAgent = getProxyAgent_SingBet(account)
-    const rtype =
-      market === MARKET_TYPES.BOOKING
-        ? GAME_TYPE_BOOKING_R_TYPE[gameType]
-        : GAME_TYPE_R_TYPE[gameType]
 
     const body = new URLSearchParams({
       uid: account.uid,
       showtype: GAME_TYPE_SHOW_TYPE[gameType],
-      rtype,
+      rtype: GAME_TYPE_R_TYPE[gameType],
       filter: GAME_TYPE_FILTER[gameType],
       langx: 'en-us',
       p: 'get_game_list',

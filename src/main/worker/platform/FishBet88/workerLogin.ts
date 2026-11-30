@@ -12,7 +12,6 @@ import { isProxyConfigValid } from '@/worker/lib/isProxyConfigValid'
 import { updateAccountStatus } from '@/worker/lib/updateAccountStatus'
 import { getBalanceFishBet88 } from '@/worker/platform/FishBet88/actions/getBalance'
 import {
-  checkMaintenanceFishBet88,
   getCaptchaImageFishBet88,
   getLoginModelFishBet88
 } from '@/worker/platform/FishBet88/actions/getCaptcha'
@@ -87,12 +86,6 @@ async function loginToFishBet88(port: MessagePort, account: AccountType) {
   Account.update({ id: account.id }, { token: '' })
 
   const proxyAgent = buildProxyAgent(account)
-
-  await updateAccountStatus(port, account, 'Checking system status...')
-  const maintenanceMessage = await checkMaintenanceFishBet88(account, proxyAgent)
-  if (maintenanceMessage) {
-    throw new Error(maintenanceMessage)
-  }
 
   for (let attempt = 1; attempt <= MAX_CAPTCHA_ATTEMPTS; attempt++) {
     await updateAccountStatus(
