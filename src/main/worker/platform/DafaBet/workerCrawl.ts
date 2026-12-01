@@ -205,12 +205,15 @@ const fetchPreMatchEvents = async (account: AccountType, proxyAgent?: HttpsProxy
 
   if (!isAccountActive(account.id)) return null
 
+  const body = JSON.stringify(buildEventsPayload(eventPathIdsStr))
+  const url = buildEventsUrl(body)
+
   const events = await fetchJson<EventItem_DafaBet[]>(
-    buildEventsUrl(),
+    url,
     {
       method: 'POST',
       headers: buildHeadersEvents(account),
-      body: JSON.stringify(buildEventsPayload(eventPathIdsStr))
+      body
     },
     account,
     proxyAgent

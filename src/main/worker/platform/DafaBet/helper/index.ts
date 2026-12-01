@@ -1,8 +1,9 @@
+import { createHash } from 'crypto'
+
 import { FH, FT, SPREAD, TOTAL } from '@shared/common/constants'
 import { AccountType } from '@shared/common/types'
 
 import {
-  EVENTS_API_HASH,
   EVENTS_API_LOCALE,
   getBaseUrl,
   NO_VALUE_DAFABET
@@ -13,7 +14,6 @@ import {
   OpponentScore_DafaBet,
   Outcome_DafaBet
 } from '@/worker/platform/DafaBet/common/types'
-
 export function buildPlatformUrl(account: AccountType, type: string) {
   const url = getBaseUrl(account.loginURL)
 
@@ -29,8 +29,9 @@ export function buildCouponsUrl(couponId: string | number) {
   return `https://sports.dafabet.com/api/coupons/${couponId}?coupon_info=true&pub=${Math.floor(Date.now() / 1000)}&l=en&mc=web`
 }
 
-export function buildEventsUrl() {
-  return `https://sports.dafabet.com/xapi/rest/events?hash=${EVENTS_API_HASH}&l=${EVENTS_API_LOCALE}`
+export function buildEventsUrl(body: string) {
+  const hash = createHash('md5').update(body).digest('hex')
+  return `https://sports.dafabet.com/xapi/rest/events?hash=${hash}&l=${EVENTS_API_LOCALE}`
 }
 
 export function buildBetslipSelectionsUrl() {
@@ -49,6 +50,8 @@ export function getCookieValue(cookie: string, name: string) {
   const match = cookie.match(new RegExp(`(?:^|;\\s*)${name}=([^;]*)`))
   return match ? match[1] : ''
 }
+
+const MAX_MARKET_PER_EVENT = 50
 
 export function buildLiveEventsUrl() {
   const params = new URLSearchParams({
@@ -73,7 +76,7 @@ export function buildLiveEventsUrl() {
     excludeLongTermSuspended: 'true',
     excludeMarketByOpponent: 'true',
     maxMarketsPerMarketType: '5',
-    maxMarketPerEvent: '100',
+    maxMarketPerEvent: String(MAX_MARKET_PER_EVENT),
     l: EVENTS_API_LOCALE
   })
 
@@ -176,7 +179,7 @@ export function buildEventsPayload(
     excludeLongTermSuspended: true,
     excludeMarketByOpponent: true,
     maxMarketsPerMarketType: 5,
-    maxMarketPerEvent: 100,
+    maxMarketPerEvent: String(MAX_MARKET_PER_EVENT),
     marketTypeIds: '1,12,13,350,605,2101,2722,3007,3021,13005,40671624',
     periodTypeIds: '100,102'
   }
