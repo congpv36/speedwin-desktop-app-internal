@@ -11,6 +11,8 @@ import createWorkerCrawlDafaBet from './DafaBet/workerCrawl?nodeWorker'
 import createWorkerLoginDafaBet from './DafaBet/workerLogin?nodeWorker'
 import createWorkerCrawlFishBet88 from './FishBet88/workerCrawl?nodeWorker'
 import createWorkerLoginFishBet88 from './FishBet88/workerLogin?nodeWorker'
+import createWorkerCrawlPinnacle from './Pinnacle/workerCrawl?nodeWorker'
+import createWorkerLoginPinnacle from './Pinnacle/workerLogin?nodeWorker'
 import createWorkerCrawlPs3838 from './Ps3838/workerCrawl?nodeWorker'
 import createWorkerLoginPs3838 from './Ps3838/workerLogin?nodeWorker'
 import createWorkerCrawlSbobet from './Sbobet/workerCrawl?nodeWorker'
@@ -32,6 +34,9 @@ import { startWorkerSwitchDafaBet } from '@/worker/platform/DafaBet/actions/star
 import { getTicket_FishBet88 } from '@/worker/platform/FishBet88/actions/getTicket'
 import { placeBet_FishBet88 } from '@/worker/platform/FishBet88/actions/placeBet'
 import { startWorkerSwitchFishBet88 } from '@/worker/platform/FishBet88/actions/startWorkerSwitch'
+import { getTicket_Pinnacle } from '@/worker/platform/Pinnacle/actions/getTicket'
+import { placeBet_Pinnacle } from '@/worker/platform/Pinnacle/actions/placeBet'
+import { startWorkerSwitchPinnacle } from '@/worker/platform/Pinnacle/actions/startWorkerSwitch'
 import { getTicket_Ps3838 } from '@/worker/platform/Ps3838/actions/getTicket'
 import { placeBet_Ps3838 } from '@/worker/platform/Ps3838/actions/placeBet'
 import { startWorkerSwitchPs3838 } from '@/worker/platform/Ps3838/actions/startWorkerSwitch'
@@ -57,7 +62,8 @@ export const PLATFORM = {
   '1XBET': '1XBet',
   SINGBET: 'SingBet',
   DAFABET: 'DafaBet',
-  FISHBET88: 'FishBet88'
+  FISHBET88: 'FishBet88',
+  PINNACLE: 'Pinnacle'
 } as const
 
 type CreateWorkerFn = typeof createWorkerLoginPs3838
@@ -145,6 +151,14 @@ const PLATFORM_DEFINITIONS: Record<string, PlatformDefinition> = {
     crawl: createWorkerCrawlFishBet88,
     getTicket: getTicket_FishBet88,
     placeBet: placeBet_FishBet88
+  },
+  [PLATFORM.PINNACLE]: {
+    tableName: PLATFORM.PINNACLE,
+    worker: startWorkerSwitchPinnacle,
+    login: createWorkerLoginPinnacle,
+    crawl: createWorkerCrawlPinnacle,
+    getTicket: getTicket_Pinnacle,
+    placeBet: placeBet_Pinnacle
   }
 }
 
