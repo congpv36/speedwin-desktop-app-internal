@@ -11,14 +11,12 @@ import {
 } from '@/worker/platform/SingBet/common/constants'
 import {
   buildPlatformUrl_SingBet,
-  convertXmlStringToJson,
   getProxyAgent_SingBet,
   getSslErrorMessage_SingBet,
-  normalizeEvents
+  parseGameList_SingBet
 } from '@/worker/platform/SingBet/helper'
 
 export const getDataSingBet = async (account: AccountType, gameType: string) => {
-  const label = `Soccer ${gameType}`
   try {
     const proxyAgent = getProxyAgent_SingBet(account)
 
@@ -42,7 +40,12 @@ export const getDataSingBet = async (account: AccountType, gameType: string) => 
       chgSortTS: Date.now().toString()
     })
 
-    await accountLogToFile(account.platformName, account.loginID, `Get ${label}...`, 'Program')
+    await accountLogToFile(
+      account.platformName,
+      account.loginID,
+      `Get Soccer ${gameType}...`,
+      'Program'
+    )
 
     const res = await fetch(buildPlatformUrl_SingBet(account, 'BASE'), {
       method: 'POST',
@@ -62,18 +65,21 @@ export const getDataSingBet = async (account: AccountType, gameType: string) => 
       body: body.toString()
     })
 
-    const xmlText = await res.text()
-    const dataJson = convertXmlStringToJson(xmlText)
+    const resText = await res.text()
+    const data = parseGameList_SingBet(resText)
 
-    const data = dataJson?.ec
+    if (!data.length) {
+      await accountLogToFile(
+        account.platformName,
+        account.loginID,
+        `Soccer ${gameType}: No data.`,
+        'Program'
+      )
 
-    if (!data || data?.length == 0) {
-      await accountLogToFile(account.platformName, account.loginID, `${label}: No data.`, 'Program')
-
-      return { code: 1, message: `${label}: No data.`, data: [] }
+      return { code: 1, message: `Soccer ${gameType}: No data.`, data: [] }
     }
 
-    return { code: 0, message: `Data received. Processing started...`, data: normalizeEvents(data) }
+    return { code: 0, message: `Data received. Processing started...`, data }
   } catch (error: any) {
     console.error('Error getData SingBet:', error)
     await accountLogToFile(
