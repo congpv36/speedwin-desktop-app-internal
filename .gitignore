@@ -106,3 +106,5 @@ dev-app-update.yml
 /.claude
 .claude/settings.local.json
 .claude/memory/
+
+tsconfig.node.tsbuildinfo
