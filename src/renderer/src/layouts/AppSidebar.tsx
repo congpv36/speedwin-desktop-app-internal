@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation } from 'react-router-dom'
+import { useExpiredDate } from '@renderer/hooks/useExpiredDate'
 import clsx from 'clsx'
 import { CheckCircle } from 'lucide-react'
 
@@ -114,7 +115,7 @@ const AppSidebar: React.FC = () => {
   const location = useLocation()
   const toggleSidebar = () => setCollapsed((prev) => !prev)
   const username = localStorage.getItem('username')
-  const expiredDate = localStorage.getItem('expiredDate')
+  const expiredDate = useExpiredDate()
   const version = localStorage.getItem('version')
 
   const profile = JSON.parse(localStorage.getItem('profile') || '{}')
@@ -376,19 +377,7 @@ const AppSidebar: React.FC = () => {
                     <p className="text-xs mt-1 flex items-center">
                       <span>{t('exp')}:</span>
                       <span className={`${getThemeClass('text')} ml-1 font-bold`}>
-                        {expiredDate
-                          ? new Date(expiredDate).toLocaleString('vi-VN', {
-                              day: '2-digit',
-                              month: '2-digit',
-                              year: 'numeric'
-                            })
-                          : profile?.expiredDate
-                            ? new Date(profile.expiredDate).toLocaleString('vi-VN', {
-                                day: '2-digit',
-                                month: '2-digit',
-                                year: 'numeric'
-                              })
-                            : '--/--/----'}
+                        {expiredDate}
                       </span>
                     </p>
                   </div>
@@ -408,19 +397,7 @@ const AppSidebar: React.FC = () => {
         <PasswordChangeModal
           account={{
             userName: username ?? profile?.username,
-            expiredDate: expiredDate
-              ? new Date(expiredDate).toLocaleString('vi-VN', {
-                  day: '2-digit',
-                  month: '2-digit',
-                  year: 'numeric'
-                })
-              : profile?.expiredDate
-                ? new Date(profile.expiredDate).toLocaleString('vi-VN', {
-                    day: '2-digit',
-                    month: '2-digit',
-                    year: 'numeric'
-                  })
-                : '--/--/----'
+            expiredDate
           }}
           currentPassword={currentPassword}
           setCurrentPassword={setCurrentPassword}
