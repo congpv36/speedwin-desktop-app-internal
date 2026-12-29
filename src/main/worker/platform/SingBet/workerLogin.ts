@@ -12,6 +12,10 @@ import { isProxyConfigValid } from '@/worker/lib/isProxyConfigValid'
 import { updateAccountStatus } from '@/worker/lib/updateAccountStatus'
 import { getBalanceSingBet } from '@/worker/platform/SingBet/actions/getBalance'
 import { loginSingBet } from '@/worker/platform/SingBet/actions/login'
+import {
+  getViewOnlyFields_SingBet,
+  VIEW_ONLY_MESSAGE_SINGBET
+} from '@/worker/platform/SingBet/helper'
 
 const port = parentPort
 if (!port) throw new Error('IllegalState')
@@ -43,29 +47,43 @@ async function loginToSingBet(port: MessagePort, account: AccountType) {
     throw new Error('Invalid proxy address format – unable to determine valid URI.')
   }
 
-  const { code, message, dataJson, cookie } = await loginSingBet(account)
+  const { code, message, dataJson, cookie, host } = await loginSingBet(account)
 
   if (code == 0) {
     const accountUpdated = Account.update(
       { id: account.id },
       {
         uid: dataJson.uid,
-        ltype: dataJson.ltype ? String(dataJson.ltype) : '3',
-        cookie
+        ltype: dataJson.ltype ? String(dataJson.ltype) : null,
+        cookie,
+        host: host ?? ''
       }
     ) as AccountType
 
-    const { ErrorCode, Message, credit, cashBalance, outstanding, givenCredit, currency } =
-      await getBalanceSingBet(accountUpdated)
+    const {
+      ErrorCode,
+      Message,
+      credit,
+      cashBalance,
+      outstanding,
+      givenCredit,
+      currency,
+      viewOnly
+    } = await getBalanceSingBet(accountUpdated)
 
     if (ErrorCode == 0 && credit !== '' && !Number.isNaN(Number(credit))) {
       const setting = Setting.findAll()[0] as SettingSchemaType
+      const textLog = viewOnly
+        ? VIEW_ONLY_MESSAGE_SINGBET
+        : `Login ${account.loginID} successfully!`
+
       port.postMessage({
         type: 'DataUpdateAccount',
         data: Account.update(
           { id: account.id },
           {
             checkBoxBet: 1,
+            ...getViewOnlyFields_SingBet(viewOnly),
             checkBoxRefresh: 1,
             checkBoxAutoLogin: 1,
             typeCrawl: setting.gameType,
@@ -76,13 +94,14 @@ async function loginToSingBet(port: MessagePort, account: AccountType) {
             currency,
             status: STATUS_ACCOUNT.LOGOUT,
             statusLogin: STATUS_LOGIN.SUCCESS,
-            textLog: `Login ${account.loginID} successfully!`
+            textLog
           }
         )
       })
 
       process.exit(0)
     }
+
     throw new Error(Message)
   }
 

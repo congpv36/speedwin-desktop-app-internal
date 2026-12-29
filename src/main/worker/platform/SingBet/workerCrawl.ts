@@ -21,7 +21,12 @@ import { PLATFORM } from '@/worker/platform/platform.config'
 import { getBalanceSingBet } from '@/worker/platform/SingBet/actions/getBalance'
 import { getDataSingBet } from '@/worker/platform/SingBet/actions/getData'
 import { MARKET_CONFIG, PREFIXES } from '@/worker/platform/SingBet/common/constants'
-import { parseTimeText, pushRecord } from '@/worker/platform/SingBet/helper'
+import {
+  getViewOnlyFields_SingBet,
+  parseTimeText,
+  pushRecord,
+  VIEW_ONLY_FLAG_SINGBET
+} from '@/worker/platform/SingBet/helper'
 
 let gameType: string | null = null
 
@@ -62,14 +67,16 @@ const exitAccountWithLog = (id: string, textLog: string) =>
   updateAccountAndNotify(id, { status: STATUS_ACCOUNT.EXIT, textLog })
 
 const broadcastAccountLog = (textLog: string) => {
+  const query = {
+    status: STATUS_ACCOUNT.LOGOUT,
+    statusLogin: STATUS_LOGIN.SUCCESS,
+    platformName: PLATFORM.SINGBET,
+    statusDelete: 0
+  }
+  Account.updateMany(query, { textLog })
   Account.updateMany(
-    {
-      status: STATUS_ACCOUNT.LOGOUT,
-      statusLogin: STATUS_LOGIN.SUCCESS,
-      platformName: PLATFORM.SINGBET,
-      statusDelete: 0
-    },
-    { textLog }
+    { ...query, hdToken: VIEW_ONLY_FLAG_SINGBET },
+    { textLog: `[View Only - No Bet] ${textLog}` }
   )
   port.postMessage({ type: 'LogHandleDataSingBet' })
 }
@@ -120,7 +127,7 @@ const fnCrawlData = async (account: AccountType) => {
     return
   }
 
-  const { ErrorCode, Message, credit, cashBalance, outstanding, givenCredit, currency } =
+  const { ErrorCode, Message, credit, cashBalance, outstanding, givenCredit, currency, viewOnly } =
     await getBalanceSingBet(account)
 
   if (ErrorCode == 106 || ErrorCode == -1) {
@@ -133,7 +140,14 @@ const fnCrawlData = async (account: AccountType) => {
 
   if (ErrorCode !== 0) return
 
-  updateAccountAndNotify(account.id, { credit, cashBalance, outstanding, givenCredit, currency })
+  updateAccountAndNotify(account.id, {
+    credit,
+    cashBalance,
+    outstanding,
+    givenCredit,
+    currency,
+    ...getViewOnlyFields_SingBet(viewOnly)
+  })
 
   if (!isAccountActive(account.id)) return
   broadcastAccountLog(`Get Soccer ${gameType}...`)
